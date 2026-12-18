@@ -5,8 +5,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
@@ -56,7 +60,7 @@ public class BypassHandler implements RequestHandler<APIGatewayProxyRequestEvent
 		HttpClient client = HttpClient.newBuilder().build();
 
 		HttpRequest.Builder builder = HttpRequest.newBuilder()
-				.uri(URI.create(this.getApplication(event.getPath())))
+				.uri(this.buildTargetUri(event))
 				.header("Content-Type", "application/json")
 				.GET();
 
@@ -68,12 +72,8 @@ public class BypassHandler implements RequestHandler<APIGatewayProxyRequestEvent
 	private HttpResponse<String> post(APIGatewayProxyRequestEvent event) throws IOException, InterruptedException {
 		HttpClient client = HttpClient.newBuilder().build();
 
-		String token = "";
-		if (event.getQueryStringParameters() != null && event.getQueryStringParameters().get("token") !=null)
-			token = "?token=" + event.getQueryStringParameters().get("token");
-
 		HttpRequest.Builder builder = HttpRequest.newBuilder()
-				.uri(URI.create(this.getApplication(event.getPath()) + token))
+				.uri(this.buildTargetUri(event))
 				.header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(event.getBody()));
 
@@ -92,6 +92,38 @@ public class BypassHandler implements RequestHandler<APIGatewayProxyRequestEvent
 				return;
 			}
 		}
+	}
+
+	URI buildTargetUri(APIGatewayProxyRequestEvent event) {
+		return URI.create(this.getApplication(event.getPath()) + this.buildQueryString(event));
+	}
+
+	/**
+	 * O API Gateway entrega a query string separada do path (e ja decodificada),
+	 * entao ela precisa ser remontada e recodificada para chegar ao servico de destino.
+	 */
+	private String buildQueryString(APIGatewayProxyRequestEvent event) {
+		Map<String, List<String>> params = event.getMultiValueQueryStringParameters();
+
+		if (params == null || params.isEmpty())
+			return "";
+
+		StringJoiner joiner = new StringJoiner("&", "?", "");
+		joiner.setEmptyValue("");
+
+		for (Map.Entry<String, List<String>> param : params.entrySet()) {
+			if (param.getValue() == null)
+				continue;
+
+			for (String value : param.getValue())
+				joiner.add(this.encode(param.getKey()) + "=" + this.encode(value == null ? "" : value));
+		}
+
+		return joiner.toString();
+	}
+
+	private String encode(String value) {
+		return URLEncoder.encode(value, StandardCharsets.UTF_8);
 	}
 
 	public String getApplication(String resource) {
